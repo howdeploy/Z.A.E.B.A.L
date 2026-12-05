@@ -14,43 +14,19 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 # 1. Core (user config ~/.zaebal/config.json is preserved)
-mkdir -p "$DEST"
-rm -rf "$DEST/core"
-cp -r "$SRC/core" "$DEST/core"
+case "$(uname -s)" in
+  Darwin) PLATFORM=macos ;;
+  Linux) PLATFORM=linux ;;
+  *) echo "error: use the native installer for this OS" >&2; exit 1 ;;
+esac
+mkdir -p "$DEST/core"
+cp -R "$SRC/core/." "$DEST/core/"
 echo "[core]      installed to $DEST/core"
 
-# 2. Hook adapters (JSON hosts share one merge script; $1 = file, $2 = host)
-merge_json_hook() {
-  python3 - "$1" "$2" <<'PYEOF'
-import json, pathlib, sys
-
-path, host = pathlib.Path(sys.argv[1]), sys.argv[2]
-try:
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-except json.JSONDecodeError:
-    sys.exit(f"skip: {path} is not valid JSON, edit it manually")
-
-hooks = data.setdefault("hooks", {})
-# drop old zaebal entries from every event (idempotent reinstall)
-for event, groups in list(hooks.items()):
-    if not isinstance(groups, list):
-        continue
-    for group in list(groups):
-        group["hooks"] = [h for h in group.get("hooks", [])
-                          if "zaebal.py" not in h.get("command", "")]
-    groups[:] = [g for g in groups if g.get("hooks")]
-
-groups = hooks.setdefault("UserPromptSubmit", [])
-groups.append({
-    "hooks": [{
-        "type": "command",
-        "command": f"python3 ~/.zaebal/core/zaebal.py --host {host}",
-        "timeout": 180,
-    }]
-})
-
-path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-PYEOF
+# 2. Use the same ownership checks and atomic JSON writes as native setup.
+wire_json_hook() {
+  python3 "$SRC/scripts/install_codex_hook.py" --platform "$PLATFORM" \
+    --config "$1" --host "$2" --dest "$DEST" --portable-command
 }
 
 backup() {  # $1 = config file about to be modified
@@ -60,18 +36,22 @@ backup() {  # $1 = config file about to be modified
   fi
 }
 
-if [ -d "$HOME/.claude" ]; then
-  backup "$HOME/.claude/settings.json"
-  # a skipped (invalid JSON) file must not abort the whole install (set -e)
-  if merge_json_hook "$HOME/.claude/settings.json" claude; then
-    echo "[claude]    hooks wired into ~/.claude/settings.json"
+failed=0
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+CODEX_CONFIG_HOME="${CODEX_HOME:-$HOME/.codex}"
+if [ -d "$CLAUDE_HOME" ]; then
+  if wire_json_hook "$CLAUDE_HOME/settings.json" claude; then
+    echo "[claude]    hooks wired into $CLAUDE_HOME/settings.json"
+  else
+    failed=1
   fi
 fi
 
-if [ -d "$HOME/.codex" ]; then
-  backup "$HOME/.codex/hooks.json"
-  if merge_json_hook "$HOME/.codex/hooks.json" codex; then
-    echo "[codex]     hooks wired into ~/.codex/hooks.json"
+if [ -d "$CODEX_CONFIG_HOME" ]; then
+  if wire_json_hook "$CODEX_CONFIG_HOME/hooks.json" codex; then
+    echo "[codex]     hooks wired into $CODEX_CONFIG_HOME/hooks.json"
+  else
+    failed=1
   fi
 fi
 
@@ -110,12 +90,6 @@ mkdir -p "$HOME/.agents/skills"
 rm -rf "$HOME/.agents/skills/zaebal"
 cp -r "$SRC/skills/zaebal" "$HOME/.agents/skills/zaebal"
 echo "[skill]     installed to ~/.agents/skills/zaebal"
-if [ -d "$HOME/.claude" ]; then
-  mkdir -p "$HOME/.claude/skills"
-  rm -rf "$HOME/.claude/skills/zaebal"
-  cp -r "$SRC/skills/zaebal" "$HOME/.claude/skills/zaebal"
-  echo "[skill]     installed to ~/.claude/skills/zaebal"
-fi
 if [ -d "$KIMI_HOME" ]; then
   mkdir -p "$HOME/.kimi/skills"
   rm -rf "$HOME/.kimi/skills/zaebal"
@@ -124,5 +98,9 @@ if [ -d "$KIMI_HOME" ]; then
 fi
 
 echo
+if [ "$failed" -ne 0 ]; then
+  echo "Z.A.E.B.A.L.: one or more hook registrations failed; see errors above." >&2
+  exit "$failed"
+fi
 echo "Z.A.E.B.A.L. installed. Restart your agent sessions to pick up the hooks."
 echo "Verify with:  echo '{\"session_id\":\"test\",\"prompt\":\"ты меня заебал\"}' | python3 ~/.zaebal/core/zaebal.py --host kimi"
