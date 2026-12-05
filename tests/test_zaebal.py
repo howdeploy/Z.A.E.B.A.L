@@ -284,6 +284,10 @@ class TestClassify(unittest.TestCase):
 
 
 class TestEscalation(TempState):
+    def test_bad_stamps_entry_does_not_disable_other_sessions(self):
+        zaebal.STATE_FILE.write_text('{"bad": {"stamps": null}}', encoding="utf-8")
+        self.assertEqual(zaebal.record_trigger("working"), (1.0, 1))
+
     def test_failed_native_lock_does_not_write_or_claim_a_saved_change(self):
         _, _, token = zaebal.record_trigger("s", return_token=True)
         before = zaebal.STATE_FILE.read_bytes()
@@ -440,6 +444,10 @@ class TestTelemetry(TempState):
 
 
 class TestConfig(TempState):
+    def test_overflowed_json_number_falls_back_to_default(self):
+        zaebal.CONFIG_USER.write_text('{"auditor_timeout_sec": 1e999}', encoding="utf-8")
+        self.assertEqual(zaebal.load_config()["auditor_timeout_sec"], 90)
+
     def test_invalid_types_fall_back_without_silencing_protocol(self):
         zaebal.CONFIG_USER.write_text(json.dumps({
             "audit_levels": None,
@@ -891,6 +899,12 @@ class TestTranscriptTail(unittest.TestCase):
 
 
 class TestAuditor(TempState):
+    def test_broken_legacy_command_returns_visible_error(self):
+        cfg = zaebal.validate_config({"auditor_command": "missing 'closing quote"})
+        verdict, error = zaebal.run_auditor("codex", "synthetic input", cfg)
+        self.assertIsNone(verdict)
+        self.assertIn("invalid quoting", error)
+
     def test_resolve_same_vendor(self):
         cfg = zaebal.load_config()
         self.assertEqual(zaebal.resolve_auditor("kimi", cfg), "kimi")

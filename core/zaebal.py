@@ -464,7 +464,7 @@ def _bounded_int(value, default, minimum, maximum):
         return default
     try:
         value = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return value if minimum <= value <= maximum else default
 
@@ -613,7 +613,8 @@ def _session_entry(state, session_id):
         entry = {"stamps": entry}
     if not isinstance(entry, dict):
         entry = {"stamps": []}
-    entry.setdefault("stamps", [])
+    if not isinstance(entry.get("stamps"), list):
+        entry["stamps"] = []
     state[session_id] = entry
     return entry
 
@@ -1120,7 +1121,10 @@ def run_auditor(auditor, prompt, cfg):
     elif str(custom).strip():
         # Existing POSIX strings remain supported. On Windows use argv arrays
         # for paths with spaces/backslashes, without invoking a command shell.
-        cmd = shlex.split(custom) + [prompt]
+        try:
+            cmd = shlex.split(custom) + [prompt]
+        except ValueError:
+            return None, "auditor_command has invalid quoting; use an argv array or a valid POSIX string"
     else:
         if not auditor_will_invoke(auditor, cfg):
             return None, (

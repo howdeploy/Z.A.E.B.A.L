@@ -178,7 +178,7 @@ class TestCrossPlatform(unittest.TestCase):
 
     def test_setup_waits_for_other_setup_to_release_config(self):
         command = [sys.executable, str(ROOT / "scripts" / "install_codex_hook.py"),
-                   "--platform", "windows" if os.name == "nt" else "linux",
+                   "--platform", {"win32": "windows", "linux": "linux", "darwin": "macos"}[sys.platform],
                    "--config", str(self.config), "--dest", str(self.dest)]
         with state_lock(self.config.with_name(self.config.name + ".zaebal.lock")):
             with self.assertRaises(subprocess.TimeoutExpired):
@@ -187,6 +187,27 @@ class TestCrossPlatform(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.config.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX installer")
+    def test_shell_install_and_uninstall_preserve_unrelated_hooks(self):
+        foreign = {"type": "command", "command": "python3 /other-tool/zaebal.py"}
+        legacy = {"type": "command", "command": "python3 ~/.zaebal/core/zaebal.py --host codex"}
+        expected = {"hooks": {"Stop": [{"hooks": [foreign]}], "UserPromptSubmit": []}}
+        installer.write_json(self.config, {"hooks": {
+            "Stop": expected["hooks"]["Stop"],
+            "UserPromptSubmit": [{"hooks": [legacy]}],
+        }})
+        env = {**self.env, "HOME": str(self.root), "CODEX_HOME": str(self.config.parent),
+               "CLAUDE_CONFIG_DIR": str(self.root / "no-claude")}
+        env.pop("KIMI_CODE_HOME", None)
+        for script in ("install.sh", "install.sh", "uninstall.sh"):
+            result = subprocess.run(["bash", str(ROOT / script)], env=env, cwd=self.root,
+                                    capture_output=True, encoding="utf-8", timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(self.config.read_text(encoding="utf-8"))
+            self.assertEqual(data["hooks"]["Stop"], expected["hooks"]["Stop"])
+            self.assertEqual(len(data["hooks"]["UserPromptSubmit"]), int(script == "install.sh"))
+        self.assertEqual(data, expected)
 
     def test_custom_auditor_argv_preserves_unicode_and_arguments(self):
         # A local stand-in exercises the process boundary without calling a model.

@@ -22,11 +22,15 @@ from platform_runtime import shell_command, state_lock
 MARKER = "Z.A.E.B.A.L. self-audit"
 
 
+def portable_command(host):
+    return f"python3 ~/.zaebal/core/zaebal.py --host {host}"
+
+
 def is_ours(handler, host):
     if handler.get("statusMessage") == MARKER:
         return True
     # Migrate the exact legacy template for this host, not any command mentioning zaebal.
-    return handler.get("command") == f"python3 ~/.zaebal/core/zaebal.py --host {host}"
+    return handler.get("command") == portable_command(host)
 
 
 def write_json(path, data, expected=Ellipsis):
@@ -46,13 +50,13 @@ def write_json(path, data, expected=Ellipsis):
             os.unlink(temporary)
 
 
-def install(config, dest, remove=False, host="codex"):
+def install(config, dest, remove=False, host="codex", *, portable=False):
     # Other setup runs share this lock; external editors must stay closed.
     with state_lock(config.with_name(config.name + ".zaebal.lock")):
-        return _install(config, dest, remove, host)
+        return _install(config, dest, remove, host, portable)
 
 
-def _install(config, dest, remove, host):
+def _install(config, dest, remove, host, portable):
     original = config.read_bytes() if config.exists() else None
     if remove and original is None:
         return {"config": str(config), "backup": None, "command": None, "removed": True}
@@ -75,7 +79,7 @@ def _install(config, dest, remove, host):
         groups[:] = retained
     command = None
     if not remove:
-        command = shell_command([
+        command = portable_command(host) if portable else shell_command([
             sys.executable, "-X", "utf8", str(dest / "core" / "zaebal.py"),
             "--host", host,
         ])
@@ -111,15 +115,17 @@ def _install(config, dest, remove, host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", choices=("windows", "linux"), required=True)
+    parser.add_argument("--platform", choices=("windows", "linux", "macos"), required=True)
     parser.add_argument("--host", choices=("codex", "claude"), default="codex")
     parser.add_argument("--config", type=Path, default=None,
                         help="defaults to the selected host's own config path")
     parser.add_argument("--dest", type=Path, default=Path.home() / ".zaebal")
     parser.add_argument("--remove", action="store_true",
                         help="unregister only this hook; preserve runtime and user data")
+    parser.add_argument("--portable-command", action="store_true",
+                        help="use a home-relative POSIX hook for a portable profile")
     args = parser.parse_args()
-    actual = "windows" if os.name == "nt" else "linux" if sys.platform.startswith("linux") else None
+    actual = {"win32": "windows", "linux": "linux", "darwin": "macos"}.get(sys.platform)
     if args.platform != actual:
         parser.error("selected instruction does not match this Python runtime OS")
     config = args.config
@@ -128,8 +134,11 @@ def main():
             config = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))) / "settings.json"
         else:
             config = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "hooks.json"
-    result = install(config.expanduser().resolve(), args.dest.expanduser().resolve(),
-                     args.remove, host=args.host)
+    dest = args.dest.expanduser().resolve()
+    if args.portable_command and (os.name == "nt" or dest != (Path.home() / ".zaebal").resolve()):
+        parser.error("--portable-command requires POSIX and the default runtime destination")
+    result = install(config.expanduser().resolve(), dest, args.remove, host=args.host,
+                     portable=args.portable_command)
     print(json.dumps(result, ensure_ascii=True))
 
 
