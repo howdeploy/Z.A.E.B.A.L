@@ -164,6 +164,13 @@ _META_SUBJECT = re.compile(
     re.IGNORECASE,
 )
 _URL = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_MACHINE_ID = re.compile(
+    r"(?<![\w-])(?:"
+    r"(?=[0-9a-f-]*[0-9])[0-9a-f]{8,}(?:-[0-9a-f]{4,})*"   # hex hashes and UUIDs
+    r"|(?=[a-z0-9_]*[0-9][a-z0-9_]*[0-9])(?=[a-z0-9_]*[a-z])[a-z0-9_]{12,}"  # long generated IDs
+    r")(?![\w-])",
+    re.IGNORECASE | re.ASCII,
+)
 _CONTROL = re.compile(
     r"(?:zaebal|/zaebal|\$zaebal|/skill:zaebal)"
     r"(?:\s+(status|config|help|audit|swarm|on|off|(?:auto|manual|early)\s+(?:on|off)))?",
@@ -243,6 +250,10 @@ def make_variants(text):
     )
     text = re.sub(r"(?<!\w)\d+(?:[.,]\d+)?(?:ms|s|sec|min|h|kb|mb|gb|hz|мс|с|мин|ч|кб|мб|гб|гц)?\b",
                   " ", text, flags=re.IGNORECASE)
+    # Machine identifiers (hashes, UUIDs, task and tool IDs) that hosts embed in
+    # prompts are not words: "ebe9b542" must not read as a Cyrillic root through
+    # e->е, b->б. Mixed leet words stay short enough to keep their detection.
+    text = _MACHINE_ID.sub(" ", text)
     for lang, table in (("ru", LEET_RU), ("en", LEET_EN), ("zh", LEET_EN)):
         out[lang] = normalize(text, table)
         out[lang + "_raw"] = normalize(text, table, punct_to_space=False)
