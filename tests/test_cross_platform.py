@@ -209,6 +209,36 @@ class TestCrossPlatform(unittest.TestCase):
             self.assertEqual(len(data["hooks"]["UserPromptSubmit"]), int(script == "install.sh"))
         self.assertEqual(data, expected)
 
+    @unittest.skipIf(os.name == "nt", "POSIX installer")
+    def test_linked_claude_settings_and_independent_uninstall(self):
+        claude = self.root / "claude"
+        claude.mkdir()
+        self.config.parent.mkdir()
+        target = self.root / "dotfiles" / "claude.json"
+        target.parent.mkdir()
+        target.write_text("{}", encoding="utf-8")
+        link = claude / "settings.json"
+        link.symlink_to(target)
+        env = {**self.env, "HOME": str(self.root), "CODEX_HOME": str(self.config.parent),
+               "CLAUDE_CONFIG_DIR": str(claude), "KIMI_CODE_HOME": str(self.root / "kimi")}
+
+        def run(script):
+            return subprocess.run(["bash", str(ROOT / script)], env=env, cwd=self.root,
+                                  capture_output=True, encoding="utf-8", timeout=20)
+
+        result = run("install.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue((claude / "skills/zaebal/SKILL.md").is_file())
+        self.assertFalse((target.parent / "skills").exists())
+        target.write_text("{broken", encoding="utf-8")
+        result = run("uninstall.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(target.read_text(encoding="utf-8"), "{broken")
+        self.assertNotIn("zaebal.py", self.config.read_text(encoding="utf-8"))
+        self.assertFalse((self.root / ".zaebal").exists())
+        self.assertFalse((claude / "skills/zaebal").exists())
+
     def test_custom_auditor_argv_preserves_unicode_and_arguments(self):
         # A local stand-in exercises the process boundary without calling a model.
         verdict = "\n".join(label + ": " + ("UNVERIFIED" if label == "STATUS" else "данные")

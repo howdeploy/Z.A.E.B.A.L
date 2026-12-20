@@ -52,11 +52,14 @@ def write_json(path, data, expected=Ellipsis):
 
 def install(config, dest, remove=False, host="codex", *, portable=False):
     # Other setup runs share this lock; external editors must stay closed.
+    # Write through a settings symlink, but keep skills under the host's own directory.
+    host_home = config.parent
+    config = config.resolve()
     with state_lock(config.with_name(config.name + ".zaebal.lock")):
-        return _install(config, dest, remove, host, portable)
+        return _install(config, dest, remove, host, portable, host_home)
 
 
-def _install(config, dest, remove, host, portable):
+def _install(config, dest, remove, host, portable, host_home):
     original = config.read_bytes() if config.exists() else None
     if remove and original is None:
         return {"config": str(config), "backup": None, "command": None, "removed": True}
@@ -105,7 +108,7 @@ def _install(config, dest, remove, host, portable):
     # Skill copy/removal happens only after the hook write is confirmed, so a
     # rejected write (outside edit detected) never desyncs skill from hook.
     if host == "claude":
-        skill_dest = config.parent / "skills" / "zaebal"
+        skill_dest = host_home / "skills" / "zaebal"
         shutil.rmtree(skill_dest, ignore_errors=True)
         if not remove:
             shutil.copytree(ROOT / "skills" / "zaebal", skill_dest)
@@ -137,7 +140,7 @@ def main():
     dest = args.dest.expanduser().resolve()
     if args.portable_command and (os.name == "nt" or dest != (Path.home() / ".zaebal").resolve()):
         parser.error("--portable-command requires POSIX and the default runtime destination")
-    result = install(config.expanduser().resolve(), dest, args.remove, host=args.host,
+    result = install(config.expanduser(), dest, args.remove, host=args.host,
                      portable=args.portable_command)
     print(json.dumps(result, ensure_ascii=True))
 

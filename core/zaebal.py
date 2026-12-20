@@ -241,6 +241,22 @@ def make_variants(text):
     "<lang>_raw"  punctuation kept; used for junk-tolerant root matching.
     """
     out = {}
+    # Strip IDs before numeric groups in UUIDs are split by measurement filtering.
+    # A complete leet word can also look like a long generated ID.
+    patterns = None
+
+    def without_id(match):
+        nonlocal patterns
+        token = match.group()
+        if len(token) >= 12 and token.isalnum():
+            if patterns is None:
+                patterns = load_patterns()
+            word = normalize(token, LEET_EN)
+            if any(lang == "en" and pattern.fullmatch(word) for pattern, lang in patterns):
+                return token
+        return " "
+
+    text = _MACHINE_ID.sub(without_id, text)
     # Measurements such as 45s and dimensions such as 360x640 must not become
     # profanity through 3->е, 6->б, 0->о. Keep mixed leet words (f4ck,
     # за3бал) available for normal detection.
@@ -250,10 +266,6 @@ def make_variants(text):
     )
     text = re.sub(r"(?<!\w)\d+(?:[.,]\d+)?(?:ms|s|sec|min|h|kb|mb|gb|hz|мс|с|мин|ч|кб|мб|гб|гц)?\b",
                   " ", text, flags=re.IGNORECASE)
-    # Machine identifiers (hashes, UUIDs, task and tool IDs) that hosts embed in
-    # prompts are not words: "ebe9b542" must not read as a Cyrillic root through
-    # e->е, b->б. Mixed leet words stay short enough to keep their detection.
-    text = _MACHINE_ID.sub(" ", text)
     for lang, table in (("ru", LEET_RU), ("en", LEET_EN), ("zh", LEET_EN)):
         out[lang] = normalize(text, table)
         out[lang + "_raw"] = normalize(text, table, punct_to_space=False)
@@ -779,8 +791,14 @@ def resolve_auditor(host, cfg):
 
 def auditor_will_invoke(auditor, cfg):
     """Whether run_auditor will cross the subprocess boundary."""
-    if str(cfg.get("auditor_command", "")).strip():
-        return True
+    custom = cfg.get("auditor_command", "")
+    if isinstance(custom, list):
+        return bool(custom)
+    if str(custom).strip():
+        try:
+            return bool(shlex.split(custom))
+        except ValueError:
+            return False
     return not (
         auditor in UNSANDBOXED_AUDITORS
         and not cfg.get("allow_unsafe_auditor", False)

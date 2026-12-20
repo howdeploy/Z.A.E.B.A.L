@@ -19,8 +19,9 @@ remove_json_hook() {
     --config "$1" --host "$2" --dest "$DEST" --remove
 }
 
-remove_json_hook "$CLAUDE_HOME/settings.json" claude
-remove_json_hook "$CODEX_CONFIG_HOME/hooks.json" codex
+failed=0
+remove_json_hook "$CLAUDE_HOME/settings.json" claude || failed=1
+remove_json_hook "$CODEX_CONFIG_HOME/hooks.json" codex || failed=1
 
 KIMI_CFG="$KIMI_HOME/config.toml"
 if [ -f "$KIMI_CFG" ] && grep -q ">>> Z.A.E.B.A.L. hook" "$KIMI_CFG"; then
@@ -60,4 +61,8 @@ if [ -e "$DEST" ]; then
 fi
 
 echo
+if [ "$failed" -ne 0 ]; then
+  echo "Some hooks could not be removed. Check the configuration errors above." >&2
+  exit 1
+fi
 echo "Z.A.E.B.A.L. uninstalled."

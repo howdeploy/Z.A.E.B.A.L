@@ -234,11 +234,13 @@ class TestClassify(unittest.TestCase):
             "Claude, the skill list hashes are 5a1c0e7d93f2ab46, ebe9b0a4cd172e85 and c40f8d2e17ab9e53",
             "Claude: task k3x9q2m7w finished, tool use call_04Lm7Rt2Vn8Kd4Wz6Qp3",
             "Claude, revision 3e6b0f2c-ebe9-4b54-9dec-5def27f1d3a0 is ready",
+            "Claude, revision e6a9b542-ebe9-4000-9dec-5def27f1d3a0 is ready",
         ]
         for text in samples:
             with self.subTest(text=text):
                 self.assertEqual(self.kind(text), "clean")
         self.assertEqual(self.kind("ты за3бал"), "directed")
+        self.assertEqual(self.kind("you m0therfuck3r"), "directed")
         self.assertEqual(self.kind("you fucking broke it, see 5a1c0e7d93f2ab46"), "directed")
         self.assertEqual(self.kind("Claude, ты заебал, hash ebe9b0a4cd172e85"), "directed")
 
@@ -918,6 +920,7 @@ class TestAuditor(TempState):
         verdict, error = zaebal.run_auditor("codex", "synthetic input", cfg)
         self.assertIsNone(verdict)
         self.assertIn("invalid quoting", error)
+        self.assertFalse(zaebal.auditor_will_invoke("codex", cfg))
 
     def test_resolve_same_vendor(self):
         cfg = zaebal.load_config()
